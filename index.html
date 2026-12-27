@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>HEAR THAT</title>
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#101311">
+<meta name="claude:search" content="A music player for audio files from your own device, with crossfade, search, favourites, repeat, shuffle and a sleep timer. Dark design with a green accent.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--bg:#101311;--p:#222a25;--g:#b7f36b;--m:#a1aaa4}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f7f4;font:15px/1.4 system-ui,sans-serif}
+main{max-width:700px;margin:auto;padding:18px 14px 210px}h1{font-size:28px;margin:0 0 14px}
+button,select,.add,#q{font:inherit;color:inherit;background:var(--p);border:0;border-radius:12px;padding:10px 14px;cursor:pointer}
+.on{color:var(--g)}.add{background:var(--g);color:#172014;font-weight:700}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center}#q{width:100%;cursor:text}
+.song{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--p);padding:4px 0}.song span{flex:1;overflow-wrap:anywhere;cursor:pointer;padding:8px 0}.song button{background:none}
+footer{position:fixed;left:0;right:0;bottom:0;background:#171d19;padding:10px 14px calc(10px + env(safe-area-inset-bottom));text-align:center}
+footer input,#cf{accent-color:var(--g)}footer input{width:100%}#play{background:var(--g);color:#172014;min-width:64px}
+</style></head><body><main>
+<h1>HEAR THAT</h1>
+<div class="bar"><label class="add">＋ Add songs<input id="files" type="file" accept="audio/*" multiple hidden></label><button id="fav">♥ Favourites</button></div>
+<div class="bar"><input id="q" placeholder="Search your songs"></div>
+<div class="bar"><label>Crossfade <input id="cf" type="range" min="0" max="8" value="4"> <span id="cfv">4s</span></label>
+<select id="sleep" aria-label="Sleep timer"><option value="0">Sleep timer off</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option></select></div>
+<p id="msg" style="color:var(--m)"></p><div id="list"></div></main>
+<footer><div id="title">Nothing playing</div><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek"><div id="time">0:00 / 0:00</div>
+<button id="sh" aria-label="Shuffle">🔀</button> <button id="prev" aria-label="Previous">⏮</button> <button id="play" aria-label="Play or pause">▶</button> <button id="next" aria-label="Next">⏭</button> <button id="rep">Repeat: all</button></footer>
+<script>
+const $=id=>document.getElementById(id);
+let tracks=[],cur=null,active=0,ctx,gains=[],stopT,sleepT,db,favOnly=false,shuffle=false,repeat='all';
+const decks=[new Audio(),new Audio()];
+function initAudio(){if(!ctx){const C=window.AudioContext||window.webkitAudioContext;ctx=new C();gains=decks.map(d=>{const g=ctx.createGain();ctx.createMediaElementSource(d).connect(g).connect(ctx.destination);return g})}ctx.resume()}
+function setGain(i,v){const g=gains[i].gain;g.cancelScheduledValues(ctx.currentTime);g.setValueAtTime(v,ctx.currentTime)}
+function settle(){clearTimeout(stopT);decks[1-active].pause();if(ctx)setGain(active,1)}
+function play(t,fade=0){if(!t)return;initAudio();settle();const old=active;
+ if(fade&&!decks[old].paused)active=1-old;else fade=0;
+ const d=decks[active];d.src=t.url;cur=t;
+ if(fade){const n=64,up=new Float32Array(n),down=new Float32Array(n);for(let i=0;i<n;i++){const x=i/(n-1)*Math.PI/2;up[i]=Math.sin(x);down[i]=Math.cos(x)}
+  const at=ctx.currentTime;[[active,up],[old,down]].forEach(([i,c])=>{gains[i].gain.cancelScheduledValues(at);gains[i].gain.setValueCurveAtTime(c,at,fade)});stopT=setTimeout(settle,fade*1000)}
+ else setGain(active,1);
+ d.play().catch(()=>$('msg').textContent='Tap play to start.');
+ if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:t.name});render()}
+function toggle(){const d=decks[active];if(!cur)return play(tracks[0]);if(d.paused){initAudio();d.play()}else{d.pause();settle()}}
+function pick(step){if(!tracks.length)return null;const i=tracks.indexOf(cur);
+ if(shuffle&&tracks.length>1){let j;do j=Math.floor(Math.random()*tracks.length);while(j===i);return tracks[j]}
+ return tracks[(i+step+tracks.length)%tracks.length]}
+function following(){if(repeat==='one')return cur;if(repeat==='off'&&!shuffle&&tracks.indexOf(cur)===tracks.length-1)return null;return pick(1)}
+decks.forEach((d,i)=>{
+ d.ontimeupdate=()=>{if(i!==active||!d.duration)return;$('seek').value=d.currentTime/d.duration*1000;$('time').textContent=fmt(d.currentTime)+' / '+fmt(d.duration);
+  const f=+$('cf').value,left=d.duration-d.currentTime;if(f&&!d.paused&&left<=f&&left>.3&&d.duration>f*2&&repeat!=='one'){const n=following();if(n&&n!==cur)play(n,left)}};
+ d.onended=()=>{if(i===active){const n=following();if(n)play(n)}};
+ d.onplay=d.onpause=()=>{if(i===active)$('play').textContent=d.paused?'▶':'⏸'}});
+const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function store(fn){try{if(db)fn(db.transaction('s','readwrite').objectStore('s'))}catch(e){$('msg').textContent='Could not save on this device.'}}
+const save=t=>store(s=>s.put({id:t.id,name:t.name,file:t.file,fav:t.fav}));
+function render(){$('title').textContent=cur?cur.name:'Nothing playing';$('list').textContent='';
+ const q=$('q').value.toLowerCase(),shown=tracks.filter(t=>t.name.toLowerCase().includes(q)&&(!favOnly||t.fav));
+ if(!shown.length)$('list').textContent=tracks.length?'No matching songs.':'Add songs from your device to start.';
+ shown.forEach(t=>{const r=document.createElement('div');r.className='song';const n=document.createElement('span');n.textContent=t.name;if(t===cur)n.className='on';n.onclick=()=>play(t);r.append(n);
+  const b=(txt,label,f)=>{const x=document.createElement('button');x.textContent=txt;x.setAttribute('aria-label',label);x.onclick=f;r.append(x)};
+  b(t.fav?'♥':'♡','Favourite',()=>{t.fav=!t.fav;save(t);render()});
+  b('✕','Remove',()=>{if(t===cur){settle();decks[active].pause();cur=null}tracks.splice(tracks.indexOf(t),1);store(s=>s.delete(t.id));render()});
+  $('list').append(r)})}
+$('files').onchange=e=>{for(const file of e.target.files){const t={id:Date.now()+'-'+Math.random(),name:file.name.replace(/\.[^.]+$/,''),file,fav:false,url:URL.createObjectURL(file)};tracks.push(t);save(t)}e.target.value='';render()};
+$('play').onclick=toggle;$('next').onclick=()=>play(pick(1));
+$('prev').onclick=()=>{const d=decks[active];if(cur&&d.currentTime>3)d.currentTime=0;else play(pick(-1))};
+$('seek').oninput=()=>{const d=decks[active];if(d.duration){settle();d.currentTime=$('seek').value/1000*d.duration}};
+$('q').oninput=render;$('cf').oninput=()=>$('cfv').textContent=$('cf').value+'s';
+$('fav').onclick=()=>{favOnly=!favOnly;$('fav').classList.toggle('on',favOnly);render()};
+$('sh').onclick=()=>{shuffle=!shuffle;$('sh').style.background=shuffle?'#4d6b2c':''};
+$('rep').onclick=()=>{repeat={all:'one',one:'off',off:'all'}[repeat];$('rep').textContent='Repeat: '+repeat};
+$('sleep').onchange=()=>{clearTimeout(sleepT);const m=+$('sleep').value;if(m)sleepT=setTimeout(()=>{decks[active].pause();settle();$('sleep').value='0'},m*60000)};
+if('mediaSession'in navigator)for(const[a,f]of[['play',toggle],['pause',toggle],['nexttrack',()=>play(pick(1))],['previoustrack',()=>play(pick(-1))]])navigator.mediaSession.setActionHandler(a,f);
+try{const o=indexedDB.open('hearthat',1);o.onupgradeneeded=()=>o.result.createObjectStore('s',{keyPath:'id'});
+ o.onsuccess=()=>{db=o.result;db.transaction('s').objectStore('s').getAll().onsuccess=e=>{tracks=e.target.result.map(t=>({...t,url:URL.createObjectURL(t.file)})).concat(tracks);render()}}}catch(e){}
+render();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
